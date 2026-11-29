@@ -12,6 +12,11 @@ Docker-Host — alles unter **Subdomains deiner Domain**:
 > [`docs/RUNBOOK.md`](docs/RUNBOOK.md) · Übergabe/Arbeitsplan:
 > [`docs/HANDOFF.md`](docs/HANDOFF.md).
 
+> **Images:** `homelab-frontend` und `homelab-app-base` kommen aus
+> `ghcr.io/macmattes-homelab/…`. Solange die Pakete privat sind, vor dem
+> Deploy einmal `docker login ghcr.io -u <user>` (Token mit `read:packages`)
+> ausfuehren bzw. den Token als Registry-Credential im Stack hinterlegen.
+
 ## Services & Subdomains
 
 | Dienst | Subdomain | Ingress |
