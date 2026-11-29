@@ -48,9 +48,12 @@ if ! vjson | grep -q '"sealed": *false'; then
 fi
 
 echo "▶ KV v2 + Frontend-Token …"
-v secrets enable -version=2 -path=secret kv 2>/dev/null || true
+# Erst einloggen, dann aktivieren: auf einer frischen Vault hat der CLI-Client
+# noch keinen Token, `secrets enable` scheitert dann still (|| true) und alle
+# spaeteren KV-Writes laufen in einen 403-preflight.
 ROOT=$(python3 -c "import json;print(json.load(open('secrets/vault-unseal.json'))['root_token'])")
 v login "$ROOT" >/dev/null
+v secrets enable -version=2 -path=secret kv 2>/dev/null || true
 
 v token create -policy=root -period=768h -field=token > secrets/frontend-token.txt
 chmod 600 secrets/frontend-token.txt
