@@ -70,7 +70,8 @@ services:
   authelia:
     image: authelia/authelia:latest
     restart: unless-stopped
-    depends_on: [lldap]
+    depends_on:
+      lldap: {condition: service_healthy}
     # Root im Container, damit die read-only gemounteten Secret-Dateien
     # (0600, Host) und /data ohne UID-Mapping lesbar sind.
     user: "0:0"
