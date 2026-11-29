@@ -239,6 +239,9 @@ services:
     image: ${HOMELAB_APP_DEPLOYER_IMAGE:-ghcr.io/macmattes-homelab/homelab-app-base:latest}
     profiles: ["apps"]
     restart: unless-stopped
+    # Ohne dieses command startet das Image-CMD (python -m homelab_app) und
+    # versucht ein Dash-App-Modul zu importieren -> CrashLoop.
+    command: ["python", "-m", "homelab_app.deployer", "serve", "--host", "0.0.0.0", "--port", "8091"]
     environment:
       - TZ=${TZ:-Europe/Berlin}
       - HOMELAB_APP_DEPLOYER_TOKEN=${HOMELAB_APP_DEPLOYER_TOKEN:-}
