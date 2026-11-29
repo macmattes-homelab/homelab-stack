@@ -1,0 +1,24 @@
+# TLS-Modus: eigener Traefik löst ACME via DNS-01 (Wildcard möglich).
+# Braucht Provider-API-Token (z. B. CF_DNS_API_TOKEN) — nur für Provider, die
+# DNS-API erlauben. Ports 80/443 werden exponiert (kein Port 80 für ACME nötig).
+#
+#   -f compose/docker-compose.yml -f compose/tls/acme-dns.yml
+services:
+  traefik:
+    command:
+      - --providers.file.directory=/etc/traefik/dynamic
+      - --providers.file.watch=true
+      - --entrypoints.web.address=:80
+      - --entrypoints.websecure.address=:443
+      - --entrypoints.gitssh.address=:2222
+      - --api.dashboard=true
+      - --certificatesresolvers.le.acme.email=${ACME_EMAIL}
+      - --certificatesresolvers.le.acme.storage=/acme/acme.json
+      - --certificatesresolvers.le.acme.dnschallenge=true
+      - --certificatesresolvers.le.acme.dnschallenge.provider=${ACME_DNS_PROVIDER:-cloudflare}
+      # Wildcard-Cert (optional, wenn Routers tls.domains nutzen):
+      # - --certificatesresolvers.le.acme.dnschallenge.delaybeforecheck=30
+    ports:
+      - "80:80"
+      - "443:443"
+      - "2222:2222"

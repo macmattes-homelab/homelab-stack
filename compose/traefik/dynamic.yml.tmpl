@@ -1,0 +1,104 @@
+# Traefik Dynamic-Config (Template).
+# scripts/bootstrap.sh rendert diese Datei nach compose/traefik/dynamic.yml und
+# ersetzt:
+#   __DOMAIN__       Basis-Domain
+#   __ENTRYPOINT__   websecure (Modus acme) | web (Modus behind-proxy)
+#   __TLS_LINE__     "      tls: {certResolver: le}" (acme) | "" (behind-proxy)
+http:
+  middlewares:
+    authelia:
+      forwardAuth:
+        address: "http://authelia:9091/api/verify?rd=https://authelia.__DOMAIN__/"
+        trustForwardHeader: true
+        authResponseHeaders:
+          - Remote-User
+          - Remote-Groups
+          - Remote-Name
+          - Remote-Email
+  routers:
+    traefik:
+      rule: "Host(`traefik.__DOMAIN__`)"
+      entryPoints: [__ENTRYPOINT__]
+      service: api@internal
+      middlewares: [authelia]
+__TLS_LINE__
+    authelia:
+      rule: "Host(`authelia.__DOMAIN__`)"
+      entryPoints: [__ENTRYPOINT__]
+      service: authelia
+__TLS_LINE__
+    lldap:
+      rule: "Host(`lldap.__DOMAIN__`)"
+      entryPoints: [__ENTRYPOINT__]
+      service: lldap
+      middlewares: [authelia]
+__TLS_LINE__
+    vault:
+      rule: "Host(`vault.__DOMAIN__`)"
+      entryPoints: [__ENTRYPOINT__]
+      service: vault
+      middlewares: [authelia]
+__TLS_LINE__
+    gitea:
+      rule: "Host(`gitea.__DOMAIN__`)"
+      entryPoints: [__ENTRYPOINT__]
+      service: gitea
+      # Kein Authelia: Git-Clients, CI und Webhooks authentifizieren sich
+      # direkt gegen Gitea (Basic/Bearer). forwardAuth würde sie blockieren.
+__TLS_LINE__
+    registry:
+      rule: "Host(`registry.__DOMAIN__`)"
+      entryPoints: [__ENTRYPOINT__]
+      service: gitea
+      # Registry-Auth macht Gitea (Docker-Token), nicht Authelia.
+__TLS_LINE__
+    seaweedfs:
+      rule: "Host(`seaweedfs.__DOMAIN__`)"
+      entryPoints: [__ENTRYPOINT__]
+      service: seaweedfs
+      middlewares: [authelia]
+__TLS_LINE__
+    s3:
+      rule: "Host(`s3.seaweedfs.__DOMAIN__`)"
+      entryPoints: [__ENTRYPOINT__]
+      service: s3
+__TLS_LINE__
+    homelab:
+      rule: "Host(`homelab.__DOMAIN__`)"
+      entryPoints: [__ENTRYPOINT__]
+      service: homelab
+      middlewares: [authelia]
+__TLS_LINE__
+    app:
+      rule: "Host(`app.__DOMAIN__`)"
+      entryPoints: [__ENTRYPOINT__]
+      service: app-gateway
+      middlewares: [authelia]
+__TLS_LINE__
+  services:
+    authelia:
+      loadBalancer: {servers: [{url: "http://authelia:9091"}]}
+    lldap:
+      loadBalancer: {servers: [{url: "http://lldap:17170"}]}
+    vault:
+      loadBalancer: {servers: [{url: "http://vault:8200"}]}
+    gitea:
+      loadBalancer: {servers: [{url: "http://gitea:3000"}]}
+    seaweedfs:
+      loadBalancer: {servers: [{url: "http://seaweedfs-filer:8888"}]}
+    s3:
+      loadBalancer: {servers: [{url: "http://seaweedfs-filer:8333"}]}
+    homelab:
+      loadBalancer: {servers: [{url: "http://homelab-frontend:8000"}]}
+    app-gateway:
+      loadBalancer: {servers: [{url: "http://app-gateway:80"}]}
+
+tcp:
+  routers:
+    gitea-ssh:
+      rule: "HostSNI(`*`)"
+      entryPoints: [gitssh]
+      service: gitea-ssh
+  services:
+    gitea-ssh:
+      loadBalancer: {servers: [{address: "gitea:2222"}]}

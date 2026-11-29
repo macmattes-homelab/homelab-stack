@@ -1,0 +1,20 @@
+# App-Gateway (Traefik) für Dash-Apps.
+# Der Deployer setzt traefik-Labels (PathPrefix, entrypoint "web") auf die
+# App-Container; dieses Gateway routet sie im Netz homelab-app-net.
+entryPoints:
+  web:
+    address: ":80"
+    forwardedHeaders:
+      insecure: true   # nur internes Docker-Netz (Edge -> Gateway)
+
+providers:
+  docker:
+    endpoint: "unix:///var/run/docker.sock"
+    exposedByDefault: false
+    network: homelab-app-net
+
+api:
+  dashboard: false
+log:
+  level: INFO
+accessLog: {}

@@ -1,0 +1,23 @@
+# TLS-Modus B: eigener Traefik löst ACME via HTTP-01.
+# Ports 80/443 werden exponiert; Let's Encrypt erreicht den Challenge-Pfad
+# direkt am Traefik. Voraussetzung: Port 80 extern erreichbar (oder von einem
+# äußeren Proxy per TCP-Durchleitung an diesen Traefik weitergereicht).
+#
+#   -f compose/docker-compose.yml -f compose/tls/acme-http.yml
+services:
+  traefik:
+    command:
+      - --providers.file.directory=/etc/traefik/dynamic
+      - --providers.file.watch=true
+      - --entrypoints.web.address=:80
+      - --entrypoints.websecure.address=:443
+      - --entrypoints.gitssh.address=:2222
+      - --api.dashboard=true
+      - --certificatesresolvers.le.acme.email=${ACME_EMAIL}
+      - --certificatesresolvers.le.acme.storage=/acme/acme.json
+      - --certificatesresolvers.le.acme.httpchallenge=true
+      - --certificatesresolvers.le.acme.httpchallenge.entrypoint=web
+    ports:
+      - "80:80"
+      - "443:443"
+      - "2222:2222"

@@ -1,0 +1,15 @@
+# act_runner Konfiguration
+runner:
+  file: .runner
+  capacity: 1
+  envs:
+    # CI-Jobs brauchen Docker + Netzwerk; ggf. anpassen.
+    A_GITEA_TOKEN: ""
+cache:
+  enabled: true
+container:
+  # Job-Container hängen im edge-Netz des Stacks: darüber erreichen sie
+  # gitea:3000 und vault:8200 (Compose-Service-DNS) sowie das Internet.
+  network: "homelab-stack_edge"
+  privileged: false
+  options: ""

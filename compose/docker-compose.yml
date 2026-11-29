@@ -1,0 +1,275 @@
+# homelab-stack — Kerndienste (Basis, TLS-Modus-neutral)
+#
+# Routing passiert NICHT über Docker-Labels, sondern über die gerenderte
+# Traefik-Dynamic-Datei (compose/traefik/dynamic.yml), damit die beiden
+# TLS-Modi (behind-proxy / acme-*) sauber umschaltbar sind.
+#
+# Aufruf (siehe scripts/bootstrap.sh):
+#   docker compose --env-file env/.env \
+#     -f compose/docker-compose.yml -f compose/tls/<modus>.yml up -d
+name: homelab-stack
+
+networks:
+  edge: {}
+  internal:
+    internal: true
+  app-net:
+    name: homelab-app-net   # Deployer/Gateway/Frontend + App-Container
+
+volumes:
+  traefik-acme:
+  vault-data:
+  gitea-data:
+  gitea-db:
+  homelab-db:              # Frontend-App-DB (Postgres, Entscheidung #4/#10)
+  homelab-app-state:       # Deployer-Sollzustand (apps.json)
+  authelia-data:
+  lldap-data:
+  seaweedfs-master-data:
+  seaweedfs-volume-data:
+  seaweedfs-filer-data:
+  # Secrets liegen als Host-Verzeichnis ./secrets (gitignored) → von
+  # init/secrets-init.sh erzeugt und als Dateien/Env eingebunden.
+
+services:
+  traefik:
+    image: traefik:v3.1
+    restart: unless-stopped
+    command:
+      - --providers.file.directory=/etc/traefik/dynamic
+      - --providers.file.watch=true
+      - --entrypoints.web.address=:80
+      - --entrypoints.websecure.address=:443
+      - --entrypoints.gitssh.address=:2222
+      - --api.dashboard=true
+      # Vertraute Proxy-IPs (Modus behind-proxy: die äußere Traefik)
+      - --entrypoints.web.forwardedheaders.trustedips=${TRUSTED_PROXY_IPS:-127.0.0.1/32}
+      - --entrypoints.websecure.forwardedheaders.trustedips=${TRUSTED_PROXY_IPS:-127.0.0.1/32}
+      # ACME wird je Modus per Overlay ergänzt (compose/tls/acme-*.yml)
+    environment:
+      - TZ=${TZ:-Europe/Berlin}
+      - CF_DNS_API_TOKEN=${CF_DNS_API_TOKEN:-}
+    volumes:
+      - ./traefik/dynamic.yml:/etc/traefik/dynamic/dynamic.yml:ro
+      - traefik-acme:/acme
+    networks: [edge, internal]
+
+  lldap:
+    image: lldap/lldap:stable
+    restart: unless-stopped
+    environment:
+      - TZ=${TZ:-Europe/Berlin}
+      - LLDAP_LDAP_BASE_DN=dc=homelab,dc=local
+      - LLDAP_LDAP_USER_DN=admin
+      - LLDAP_LDAP_USER_PASS=${LLDAP_ADMIN_PASSWORD:-changeme}
+      - LLDAP_JWT_SECRET=${LLDAP_JWT_SECRET:-changeme}
+    volumes: [lldap-data:/data]
+    ports: ["127.0.0.1:17170:17170"]   # nur lokal (Bootstrap/UI)
+    networks: [internal, edge]
+
+  authelia:
+    image: authelia/authelia:latest
+    restart: unless-stopped
+    depends_on: [lldap]
+    # Root im Container, damit die read-only gemounteten Secret-Dateien
+    # (0600, Host) und /data ohne UID-Mapping lesbar sind.
+    user: "0:0"
+    environment:
+      - TZ=${TZ:-Europe/Berlin}
+      - AUTHELIA_IDENTITY_VALIDATION_RESET_PASSWORD_JWT_SECRET_FILE=/secrets/authelia-jwt
+      - AUTHELIA_SESSION_SECRET_FILE=/secrets/authelia-session
+      - AUTHELIA_STORAGE_ENCRYPTION_KEY_FILE=/secrets/authelia-storage
+    volumes:
+      # Wird von scripts/bootstrap.sh aus authelia/configuration.yml.tmpl
+      # gerendert (enthaelt Domain + LDAP-Bind-Passwort, daher gitignored).
+      - ../secrets/authelia-config.yml:/config/configuration.yml:ro
+      - ../secrets:/secrets:ro
+      - authelia-data:/data
+    networks: [internal]
+
+  vault:
+    image: hashicorp/vault:1.17
+    restart: unless-stopped
+    # Ohne command startet das Image im Dev-Modus (server -dev) und belegt 8200,
+    # bevor die konfigurierte Listener-Config geladen wird.
+    # Entrypoint haengt selbst -config=/vault/config an; nur "server" setzen,
+    # sonst wird die Listener-Config doppelt geladen (Port 8200 belegt).
+    command: ["server"]
+    cap_add: [IPC_LOCK]
+    environment:
+      - VAULT_ADDR=http://0.0.0.0:8200
+    volumes:
+      - vault-data:/vault/file
+      - ../vault/config.hcl:/vault/config/config.hcl:ro
+    ports: ["127.0.0.1:8200:8200"]
+    # edge zusaetzlich, damit Gitea-Actions-Jobs Vault unter http://vault:8200
+    # erreichen (Job-Container haengen im edge-Netz).
+    networks: [internal, edge]
+
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      - POSTGRES_USER=gitea
+      - POSTGRES_DB=gitea
+      - POSTGRES_PASSWORD=${GITEA_DB_PASSWORD:-changeme}
+    volumes: [gitea-db:/var/lib/postgresql/data]
+    networks: [internal]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U gitea"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  gitea:
+    image: gitea/gitea:1.23
+    restart: unless-stopped
+    depends_on:
+      postgres: {condition: service_healthy}
+    environment:
+      - TZ=${TZ:-Europe/Berlin}
+      - USER_UID=1000
+      - USER_GID=1000
+      - GITEA__database__DB_TYPE=postgres
+      - GITEA__database__HOST=postgres:5432
+      - GITEA__database__NAME=gitea
+      - GITEA__database__USER=gitea
+      - GITEA__database__PASSWD=${GITEA_DB_PASSWORD:-changeme}
+      - GITEA__server__DOMAIN=gitea.${DOMAIN}
+      - GITEA__server__ROOT_URL=https://gitea.${DOMAIN}/
+      - GITEA__server__SSH_DOMAIN=gitea.${DOMAIN}
+      - GITEA__server__SSH_PORT=2222
+      - GITEA__server__START_SSH_SERVER=true
+      - GITEA__server__SSH_LISTEN_PORT=2222
+      - GITEA__server__PROTOCOL=http
+      - GITEA__server__HTTP_PORT=3000
+      - GITEA__security__INSTALL_LOCK=true
+      - GITEA__service__DISABLE_REGISTRATION=true
+      - GITEA__actions__ENABLED=true
+      - GITEA__packages__ENABLED=true
+    volumes: [gitea-data:/data]
+    ports: ["127.0.0.1:3000:3000"]   # nur lokal (Bootstrap)
+    networks: [internal, edge]
+
+  gitea-runner:
+    image: gitea/act_runner:latest
+    restart: unless-stopped
+    # Erst nach init/gitea-seed.sh starten: der Registration-Token entsteht dort.
+    # scripts/bootstrap.sh startet den Dienst explizit mit --profile runner.
+    profiles: ["runner"]
+    depends_on: [gitea]
+    environment:
+      - TZ=${TZ:-Europe/Berlin}
+      # Interner Weg; ueber die oeffentliche Domain waere der Runner vom
+      # inneren Traefik/Authelia abhaengig (Henne-Ei).
+      - GITEA_INSTANCE_URL=http://gitea:3000
+      - GITEA_RUNNER_REGISTRATION_TOKEN=${GITEA_RUNNER_TOKEN:-}
+      - GITEA_RUNNER_NAME=homelab-runner
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ../runner/config.yaml:/config.yaml:ro
+    networks: [internal, edge]
+
+  seaweedfs-master:
+    image: chrislusf/seaweedfs:latest
+    restart: unless-stopped
+    command: 'master -ip=seaweedfs-master -mdir=/data'
+    volumes: [seaweedfs-master-data:/data]
+    ports: ["127.0.0.1:9333:9333"]
+    # edge zusaetzlich: auf einem rein internen Netz legt Docker keinen
+    # Port-Proxy an, dadurch waere 9333 vom Host nicht erreichbar.
+    networks: [internal, edge]
+
+  seaweedfs-volume:
+    image: chrislusf/seaweedfs:latest
+    restart: unless-stopped
+    command: 'volume -mserver=seaweedfs-master:9333 -dir=/data -port=8080'
+    volumes: [seaweedfs-volume-data:/data]
+    networks: [internal]
+
+  seaweedfs-filer:
+    image: chrislusf/seaweedfs:latest
+    restart: unless-stopped
+    command: 'filer -master=seaweedfs-master:9333 -s3 -s3.port=8333'
+    volumes: [seaweedfs-filer-data:/data]
+    ports: ["127.0.0.1:8888:8888", "127.0.0.1:8333:8333"]
+    networks: [internal, edge]
+
+  # ── homelab-frontend + App-Deployer (Entscheidung #3) ─────────────────
+  homelab-postgres:
+    image: postgres:16-alpine
+    profiles: ["apps"]
+    restart: unless-stopped
+    environment:
+      - POSTGRES_USER=homelab
+      - POSTGRES_DB=homelab
+      - POSTGRES_PASSWORD=${HOMELAB_DB_PASSWORD:-changeme}
+    volumes: [homelab-db:/var/lib/postgresql/data]
+    networks: [internal]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U homelab"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  homelab-frontend:
+    image: ${HOMELAB_FRONTEND_IMAGE:-ghcr.io/macmattes-homelab/homelab-frontend:latest}
+    profiles: ["apps"]
+    restart: unless-stopped
+    depends_on:
+      homelab-postgres: {condition: service_healthy}
+      vault: {condition: service_started}
+    environment:
+      - TZ=${TZ:-Europe/Berlin}
+      - HOMELAB_FRONTEND_PORT=8000
+      # Frontend-App-DB (Postgres). NICHT die homelab-SQL-Mirror-URL.
+      - HOMELAB_DATABASE_URL=postgresql://homelab:${HOMELAB_DB_PASSWORD}@homelab-postgres:5432/homelab
+      - VAULT_TOKEN=${VAULT_TOKEN:-}
+      - HOMELAB_VAULT_ENDPOINT=http://vault:8200
+      - HOMELAB_VAULT_SECRET_PATH=${HOMELAB_VAULT_SECRET_PATH:-secret/data/homelab/dev}
+      - HOMELAB_APP_DEPLOYER_URL=http://app-deployer:8091
+      - HOMELAB_APP_DEPLOYER_TOKEN=${HOMELAB_APP_DEPLOYER_TOKEN:-}
+      - HOMELAB_APP_PERMISSIONS_URL=http://homelab-frontend:8000
+    networks:
+      internal: {}
+      edge: {}
+      app-net: {aliases: [homelab-frontend]}
+
+  app-deployer:
+    image: ${HOMELAB_APP_DEPLOYER_IMAGE:-ghcr.io/macmattes-homelab/homelab-app-base:latest}
+    profiles: ["apps"]
+    restart: unless-stopped
+    environment:
+      - TZ=${TZ:-Europe/Berlin}
+      - HOMELAB_APP_DEPLOYER_TOKEN=${HOMELAB_APP_DEPLOYER_TOKEN:-}
+      - HOMELAB_APP_STATE_FILE=/var/lib/homelab-app/apps.json
+      - HOMELAB_APP_GATEWAY_NAME=homelab-stack-app-gateway-1
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock   # Deployer legt App-Container an
+      - homelab-app-state:/var/lib/homelab-app
+    networks: [app-net]
+
+  app-gateway:
+    image: traefik:v3.1
+    profiles: ["apps"]
+    restart: unless-stopped
+    command:
+      - --configFile=/etc/traefik/traefik.yml
+    volumes:
+      - ./app-gateway/traefik.yml:/etc/traefik/traefik.yml:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks: [app-net, edge]
+
+  # ── Optionale Storage-Backends (Entscheidung #4: auskommentiert) ──────
+  # minio:
+  #   image: minio/minio
+  #   command: server /data --console-address ":9001"
+  #   environment: [MINIO_ROOT_USER=${MINIO_ROOT_USER:-minio}, MINIO_ROOT_PASSWORD=${MINIO_ROOT_PASSWORD:-changeme}]
+  #   volumes: [minio-data:/data]
+  #   networks: [internal]
+  # seafile:
+  #   image: seafileltd/seafile-mc:latest
+  #   networks: [internal]
+  # influxdb:
+  #   image: influxdb:2
+  #   networks: [internal]

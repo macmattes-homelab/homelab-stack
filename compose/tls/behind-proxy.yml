@@ -1,0 +1,23 @@
+# TLS-Modus A: Stack hinter vorhandenem (äußeren) Traefik.
+#
+# Dieser Stack terminiert KEIN TLS und löst KEIN ACME. Der äußere Traefik
+# beendet TLS und leitet HTTP an diesen Traefik weiter (Entrypoint "web"/:80).
+#
+# Published ports:
+#   * 80   → innerer Traefik (Ziel für die Forward-Rules des äußeren Traefik)
+#   * 2222 → Gitea-SSH (optional; TCP-Weiterleitung im äußeren Proxy/Router)
+#
+# Voraussetzungen:
+#   * TRUSTED_PROXY_IPS = IP(s) des äußeren Traefik, damit X-Forwarded-*
+#     vertraut wird (Authelia/Gitea brauchen das Scheme).
+#   * Der äußere Traefik routet die Subdomains auf diese VM, Port 80:
+#       traefik, authelia, lldap, vault, gitea, registry, seaweedfs,
+#       s3.seaweedfs
+#   * DNS: *.DOMAIN → öffentliche IP.
+#
+#   -f compose/docker-compose.yml -f compose/tls/behind-proxy.yml
+services:
+  traefik:
+    ports:
+      - "${HOMELAB_HTTP_BIND:-0.0.0.0:80}:80"
+      - "${HOMELAB_SSH_BIND:-0.0.0.0:2222}:2222"

@@ -1,0 +1,7 @@
+# generierte/geheime Daten — NICHT versionieren
+env/.env
+secrets/
+compose/traefik/dynamic.yml
+compose/traefik/acme.json
+*.tgz
+out/

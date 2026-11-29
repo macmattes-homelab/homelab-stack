@@ -1,0 +1,34 @@
+# CI: Compose- und Shell-Validierung
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Shellcheck
+        run: |
+          set -e
+          sudo apt-get update -qq && sudo apt-get install -y -qq shellcheck
+          shellcheck -e SC1091 scripts/*.sh init/*.sh
+
+      - name: Compose config (validate)
+        env:
+          DOMAIN: example.com
+          ACME_EMAIL: admin@example.com
+          TLS_MODE: behind-proxy
+          TRUSTED_PROXY_IPS: 127.0.0.1/32
+        run: |
+          set -e
+          sed -e 's/__DOMAIN__/example.com/g' -e 's/__ENTRYPOINT__/web/g' -e 's/__TLS_LINE__//g' \
+            compose/traefik/dynamic.yml.tmpl > compose/traefik/dynamic.yml
+          cp env/.env.example env/.env
+          docker compose --env-file env/.env -f compose/docker-compose.yml -f compose/tls/behind-proxy.yml config -q
+          docker compose --env-file env/.env -f compose/docker-compose.yml -f compose/tls/acme-http.yml config -q
+          echo ok
